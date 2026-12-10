@@ -1,0 +1,6 @@
+{
+  "name": "KnowledgeForge AI",
+  "description": "Enterprise Knowledge Intelligence Platform — evidence-backed RAG engineering with traceable citations, permission-aware retrieval, and measurable evaluation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
