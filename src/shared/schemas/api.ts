@@ -100,6 +100,16 @@ export const UploadDocumentSchema = z.object({
   chunkingConfig: ChunkingConfigSchema.optional(),
 });
 
+export const UpdateDocumentSchema = z.object({
+  title: z.string().min(1).max(200).optional(),
+  author: z.string().min(1).max(120).optional(),
+  sourceSystem: z.string().min(1).max(120).optional(),
+  tags: z.array(z.string().min(1).max(40)).max(20).optional(),
+  effectiveDate: z.string().max(40).nullable().optional(),
+  accessScope: z.enum(['INHERIT_COLLECTION', 'RESTRICTED']).optional(),
+  allowedRoles: z.array(z.nativeEnum(Role)).optional(),
+});
+
 export const SearchRequestSchema = z.object({
   query: z.string().min(1).max(2000),
   collectionIds: z.array(z.string()).optional(),

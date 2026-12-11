@@ -12,6 +12,7 @@ import {
   type TenantContext,
   type TraceStageRecord,
 } from '../../shared/types/domain.ts';
+import { tokenizeNormalized } from '../adapters/embeddings/embeddingProvider.ts';
 import type { IGenerationProvider } from '../adapters/generation/generationProvider.ts';
 import type { IDataRepository } from '../repositories/interfaces.ts';
 import { ContextEngineer } from './context/contextEngineer.ts';
@@ -121,6 +122,9 @@ export class RagPipelineService {
       tags: options.tags,
     });
 
+    const normalizedQuery = options.query.normalize('NFC').replace(/\s+/g, ' ').trim();
+    const extractedTerms = tokenizeNormalized(normalizedQuery);
+
     stages.push({
       stage: 'QUERY_PROCESSING',
       status: 'COMPLETED',
@@ -128,6 +132,8 @@ export class RagPipelineService {
       durationMs: 1,
       metadata: {
         queryCategory: retrieval.queryCategory,
+        normalizedQuery: normalizedQuery.toLowerCase(),
+        extractedTermsCount: extractedTerms.length,
         authorizedCollections: retrieval.authorizedCollectionIds.length,
         deniedCollections: retrieval.deniedCollectionIds.length,
       },

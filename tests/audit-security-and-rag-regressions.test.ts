@@ -253,4 +253,154 @@ describe('Independent Audit Security Regressions (SEC-01..SEC-06) & Expanded Ben
     expect(memberRestricted.citations.length).toBe(0);
     expect(memberRestricted.answer.answerText).not.toContain('ACME-GDPR-ESCROW-7741');
   });
+
+  it('enforces document metadata & document-level ACL updates (PATCH /documents/:id) and exposes 17-stage pipeline metadata', async () => {
+    const srv = createServerApp();
+    await srv.ready;
+
+    const listener = srv.app.listen(0);
+    const address = listener.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${address.port}/api/v1`;
+
+    try {
+      // 1. Health endpoint exposes 17-stage RAG pipeline catalog
+      const healthRes = await fetch(`${baseUrl}/health`);
+      expect(healthRes.status).toBe(200);
+      const healthJson = await healthRes.json();
+      expect(healthJson.data.pipelineStagesCount).toBe(17);
+      expect(healthJson.data.pipeline17Stages).toHaveLength(17);
+
+      const login = async (email: string) => {
+        const res = await fetch(`${baseUrl}/auth/session`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email }),
+        });
+        expect(res.status).toBe(200);
+        return (await res.json()).data.token as string;
+      };
+
+      const adminToken = await login('marcus.chen@acmecloud.demo');
+      const memberToken = await login('sofia.ramirez@acmecloud.demo');
+      const northstarAdminToken = await login('hana.sato@northstarbio.demo');
+
+      // 2. Upload an INHERIT_COLLECTION document in Engineering collection
+      const uploadRes = await fetch(`${baseUrl}/documents/upload`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          collectionId: SEEDED_IDS.COL_ENG,
+          title: 'Internal Encryption Key Rotation Guide',
+          originalFilename: 'key-rotation.md',
+          mimeType: 'text/markdown',
+          tags: ['security', 'crypto'],
+          accessScope: 'INHERIT_COLLECTION',
+          contentText:
+            '# Key Rotation Policy\n\nAll production KMS master keys rotate every 90 days under identifier KMS-ROTATE-90D.',
+        }),
+      });
+      expect(uploadRes.status).toBe(201);
+      const docId = (await uploadRes.json()).data.document.id as string;
+
+      // 3. Unauthenticated & unauthorized PATCH checks
+      const unauthPatch = await fetch(`${baseUrl}/documents/${docId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'Tampered' }),
+      });
+      expect(unauthPatch.status).toBe(401);
+
+      const memberPatch = await fetch(`${baseUrl}/documents/${docId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({ title: 'Tampered by Member' }),
+      });
+      expect(memberPatch.status).toBe(403);
+
+      const crossTenantPatch = await fetch(`${baseUrl}/documents/${docId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${northstarAdminToken}`,
+        },
+        body: JSON.stringify({ title: 'Cross-Tenant Tamper' }),
+      });
+      expect(crossTenantPatch.status).toBe(404);
+
+      // 4. ORG_ADMIN updates metadata & restricts document ACL to ORG_ADMIN only
+      const patchRes = await fetch(`${baseUrl}/documents/${docId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          title: 'Restricted KMS Key Rotation Guide v2',
+          author: 'Security Architecture Team',
+          tags: ['security', 'kms', 'restricted'],
+          accessScope: 'RESTRICTED',
+          allowedRoles: [Role.ORG_ADMIN],
+        }),
+      });
+      expect(patchRes.status).toBe(200);
+      const patchJson = await patchRes.json();
+      expect(patchJson.data.document.title).toBe('Restricted KMS Key Rotation Guide v2');
+      expect(patchJson.data.document.accessScope).toBe('RESTRICTED');
+      expect(patchJson.data.metadata.tags).toContain('kms');
+
+      // 5. MEMBER is immediately blocked from reading the document or retrieving it in chat
+      const memberReadRes = await fetch(`${baseUrl}/documents/${docId}`, {
+        headers: { Authorization: `Bearer ${memberToken}` },
+      });
+      expect(memberReadRes.status).toBe(403);
+
+      const memberChatRes = await fetch(`${baseUrl}/chat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${memberToken}`,
+        },
+        body: JSON.stringify({
+          query: 'What is the KMS-ROTATE-90D production KMS master key rotation schedule?',
+          collectionIds: [SEEDED_IDS.COL_ENG],
+        }),
+      });
+      expect(memberChatRes.status).toBe(200);
+      const memberChatJson = await memberChatRes.json();
+      expect(memberChatJson.data.answer.status).toBe(AnswerStatus.INSUFFICIENT_EVIDENCE);
+      expect(memberChatJson.data.citations).toHaveLength(0);
+
+      // 6. ORG_ADMIN can retrieve & cite it, and trace records normalizedQuery
+      const adminChatRes = await fetch(`${baseUrl}/chat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          query: '  What is the KMS-ROTATE-90D   rotation schedule?  ',
+          collectionIds: [SEEDED_IDS.COL_ENG],
+        }),
+      });
+      expect(adminChatRes.status).toBe(200);
+      const adminChatJson = await adminChatRes.json();
+      expect(adminChatJson.data.answer.status).toBe(AnswerStatus.EVIDENCE_BACKED);
+      expect(adminChatJson.data.citations.length).toBeGreaterThan(0);
+      const qpStage = adminChatJson.data.trace.stages.find(
+        (s: { stage: string }) => s.stage === 'QUERY_PROCESSING',
+      );
+      expect(qpStage.metadata.normalizedQuery).toBe(
+        'what is the kms-rotate-90d rotation schedule?',
+      );
+      expect(qpStage.metadata.extractedTermsCount).toBeGreaterThan(0);
+    } finally {
+      listener.close();
+    }
+  });
 });

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Play } from 'lucide-react';
-import type { MetricDefinition } from '../../shared/constants/rbac.ts';
+import { RAG_17_STAGE_PIPELINE, type MetricDefinition } from '../../shared/constants/rbac.ts';
 import {
   EvaluationDifficulty,
   ExecutionMode,
@@ -467,6 +467,7 @@ export function TracesDashboardPage() {
   const [traces, setTraces] = useState<Array<RetrievalTrace & { citationCount: number }>>([]);
   const [exporters, setExporters] = useState<Array<{ name: string; status: ExecutionMode; endpoint: string }>>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [show17Stages, setShow17Stages] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -492,16 +493,44 @@ export function TracesDashboardPage() {
         mode={ExecutionMode.REAL_IMPLEMENTATION}
       />
 
-      <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-wrap items-center justify-between gap-4 text-xs">
-        <span className="font-medium text-slate-800">External Observability Exporters:</span>
-        <div className="flex flex-wrap items-center gap-6">
-          {exporters.map((ex) => (
-            <div key={ex.name} className="flex items-center gap-2">
-              <span className="font-medium text-slate-700">{ex.name}:</span>
-              <ModeLabel mode={ex.status} />
+      <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="font-medium text-slate-800">External Observability Exporters:</span>
+            <div className="flex flex-wrap items-center gap-6">
+              {exporters.map((ex) => (
+                <div key={ex.name} className="flex items-center gap-2">
+                  <span className="font-medium text-slate-700">{ex.name}:</span>
+                  <ModeLabel mode={ex.status} />
+                </div>
+              ))}
             </div>
-          ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setShow17Stages((v) => !v)}
+            className="px-3 py-1.5 text-xs font-medium border border-slate-300 rounded-md hover:bg-slate-50"
+          >
+            {show17Stages ? 'Hide 17-Stage RAG Architecture' : 'View 17-Stage RAG Architecture'}
+          </button>
         </div>
+
+        {show17Stages && (
+          <div className="pt-3 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {RAG_17_STAGE_PIPELINE.map((st) => (
+              <div key={st.stageNumber} className="p-2.5 rounded border border-slate-200 bg-slate-50/70 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900">
+                    {st.stageNumber}. {st.name}
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-600">{st.mode}</span>
+                </div>
+                <div className="font-mono text-[10px] text-indigo-700">{st.module}</div>
+                <p className="text-[11px] text-slate-600">{st.description}</p>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {loading ? (

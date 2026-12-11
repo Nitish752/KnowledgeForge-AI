@@ -100,10 +100,10 @@ User Query (Authenticated Bearer Session -> Server-Resolved TenantContext)
 │   │   ├── seed/                      # Deterministic dual-tenant seed + Benchmark Dataset v1.0
 │   │   └── services/                  # Ingestion, Chunking, Retrieval, Context, Citations, Eval, Security
 │   └── client/                        # 26-screen Enterprise UI (Assistant, Knowledge, Retrieval, Eval, Ops, Admin)
-├── tests/                             # 4 automated Vitest suites (12 tests)
+├── tests/                             # 5 automated Vitest suites (15 tests)
 └── docs/
     ├── phase-0/                       # PRD, Architecture, Data Model/API, Threat Model, UI Spec, Roadmap
-    └── engineering/                   # Decision Log (ADRs 001–006), Execution Tracker, Release Readiness Report
+    └── engineering/                   # Decision Log, Execution Tracker, Audit Report, 17-Stage RAG Spec, Release Readiness
 ```
 
 ---

@@ -678,6 +678,55 @@ export function DocumentDetailPage({ documentId }: { documentId: string }) {
     load();
   }, [documentId]);
 
+  const [editingMeta, setEditingMeta] = useState(false);
+  const [savingMeta, setSavingMeta] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editAuthor, setEditAuthor] = useState('');
+  const [editSourceSystem, setEditSourceSystem] = useState('');
+  const [editTags, setEditTags] = useState('');
+  const [editAccessScope, setEditAccessScope] = useState<'INHERIT_COLLECTION' | 'RESTRICTED'>('INHERIT_COLLECTION');
+  const [editAllowedRoles, setEditAllowedRoles] = useState<Role[]>([]);
+
+  const handleSaveMeta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingMeta(true);
+    setError(null);
+    try {
+      const parsedTags = editTags
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      await apiFetch(`/documents/${documentId}`, {
+        method: 'PATCH',
+        body: {
+          title: editTitle,
+          author: editAuthor,
+          sourceSystem: editSourceSystem,
+          tags: parsedTags,
+          accessScope: editAccessScope,
+          allowedRoles: editAccessScope === 'RESTRICTED' ? editAllowedRoles : [],
+        },
+      });
+      setEditingMeta(false);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update document metadata');
+    } finally {
+      setSavingMeta(false);
+    }
+  };
+
+  useEffect(() => {
+    if (data) {
+      setEditTitle(data.document.title);
+      setEditAuthor(data.metadata?.author ?? 'Enterprise Author');
+      setEditSourceSystem(data.metadata?.sourceSystem ?? 'Manual Upload');
+      setEditTags((data.metadata?.tags ?? []).join(', '));
+      setEditAccessScope(data.document.accessScope);
+      setEditAllowedRoles(data.document.allowedRoles);
+    }
+  }, [data]);
+
   if (error) return <ErrorBanner message={error} />;
   if (!data) return <LoadingState label="Loading document detail..." />;
 
@@ -750,7 +799,111 @@ export function DocumentDetailPage({ documentId }: { documentId: string }) {
           <div><span className="text-slate-500">Source System:</span> {metadata?.sourceSystem ?? '—'}</div>
           <div><span className="text-slate-500">Tags:</span> {(metadata?.tags ?? []).join(' · ') || 'None'}</div>
           <div><span className="text-slate-500">Tables Detected:</span> <span className="font-mono">{metadata?.tableCount ?? 0}</span></div>
-          <div><span className="text-slate-500">Access Scope:</span> <span className="font-mono">{doc.accessScope}</span></div>
+          <div>
+            <span className="text-slate-500">Access Scope:</span>{' '}
+            <span className="font-mono">{doc.accessScope}</span>
+            {doc.accessScope === 'RESTRICTED' && (
+              <span className="ml-1 font-mono text-[11px] text-amber-800">
+                ({doc.allowedRoles.join(', ') || 'ADMIN ONLY'})
+              </span>
+            )}
+          </div>
+          {can('documents:process') && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setEditingMeta((v) => !v)}
+                className="text-xs font-medium text-indigo-700 hover:underline"
+              >
+                {editingMeta ? 'Cancel Metadata / ACL Edit' : 'Edit Metadata & Document ACL'}
+              </button>
+              {editingMeta && (
+                <form onSubmit={(e) => void handleSaveMeta(e)} className="mt-3 space-y-2.5 pt-3 border-t border-slate-100">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">Title</label>
+                    <input
+                      type="text"
+                      value={editTitle}
+                      onChange={(e) => setEditTitle(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">Author</label>
+                    <input
+                      type="text"
+                      value={editAuthor}
+                      onChange={(e) => setEditAuthor(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">Source System</label>
+                    <input
+                      type="text"
+                      value={editSourceSystem}
+                      onChange={(e) => setEditSourceSystem(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">Tags (comma-separated)</label>
+                    <input
+                      type="text"
+                      value={editTags}
+                      onChange={(e) => setEditTags(e.target.value)}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">Document Access Scope</label>
+                    <select
+                      value={editAccessScope}
+                      onChange={(e) => setEditAccessScope(e.target.value as 'INHERIT_COLLECTION' | 'RESTRICTED')}
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+                    >
+                      <option value="INHERIT_COLLECTION">INHERIT_COLLECTION</option>
+                      <option value="RESTRICTED">RESTRICTED (Role-Restricted)</option>
+                    </select>
+                  </div>
+                  {editAccessScope === 'RESTRICTED' && (
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">Allowed Roles</label>
+                      <div className="flex flex-wrap gap-2">
+                        {Object.values(Role).map((r) => {
+                          const checked = editAllowedRoles.includes(r);
+                          return (
+                            <label key={r} className="inline-flex items-center gap-1 text-[11px] text-slate-700">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setEditAllowedRoles((prev) =>
+                                    checked ? prev.filter((item) => item !== r) : [...prev, r],
+                                  )
+                                }
+                              />
+                              {r}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={savingMeta}
+                    className="w-full py-1.5 px-3 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {savingMeta ? 'Saving...' : 'Save Metadata & ACL'}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
           <div>
             <div className="text-slate-500 mb-1">Extracted Headings:</div>
             <ul className="space-y-1 font-mono text-[11px] text-slate-700">

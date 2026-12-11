@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import express, { type Express } from 'express';
-import { EVALUATION_METRIC_CATALOG, ROLE_PERMISSIONS } from '../shared/constants/rbac.ts';
+import { EVALUATION_METRIC_CATALOG, RAG_17_STAGE_PIPELINE, ROLE_PERMISSIONS } from '../shared/constants/rbac.ts';
 import {
   ChunkingConfigSchema,
   CreateCollectionSchema,
@@ -14,6 +14,7 @@ import {
   SearchRequestSchema,
   SwitchContextSchema,
   UpdateCollectionPermissionsSchema,
+  UpdateDocumentSchema,
   UpdateFeedbackWorkflowSchema,
   UpdateOrganizationSchema,
   UpdateRetrievalConfigSchema,
@@ -146,6 +147,8 @@ export function createServerApp(): ServerContainer {
       persistenceMode: repo.persistenceMode,
       vectorStore: vectorStore.getHealth(),
       embeddingProvider: embedder.getMetadata(),
+      pipelineStagesCount: RAG_17_STAGE_PIPELINE.length,
+      pipeline17Stages: RAG_17_STAGE_PIPELINE,
       externalIntegrations: {
         ocr: ExecutionMode.INTEGRATION_REQUIRED,
         productionDatabase: ExecutionMode.INTEGRATION_REQUIRED,
@@ -866,6 +869,92 @@ export function createServerApp(): ServerContainer {
         stages: repo.listProcessingStages(ctx.organizationId, job.id),
       }));
     sendSuccess(req, res, { jobs });
+  });
+
+  api.patch('/documents/:id', authenticate, requirePermission('documents:process', authz), (req, res, next) => {
+    try {
+      const ctx = req.tenantContext!;
+      const doc = repo.getDocument(ctx.organizationId, req.params.id);
+      if (!doc || !authz.canReadDocument(ctx, doc)) {
+        sendError(req, res, 404, 'DOCUMENT_NOT_FOUND', 'Document not found in active tenant.');
+        return;
+      }
+      const col = repo.getCollection(ctx.organizationId, doc.collectionId);
+      if (!col || !authz.canAccessCollection(ctx, col, AccessLevel.WRITE)) {
+        sendError(
+          req,
+          res,
+          403,
+          'FORBIDDEN_COLLECTION_WRITE',
+          'You do not have write permission to modify documents in this collection.',
+        );
+        return;
+      }
+
+      const body = UpdateDocumentSchema.parse(req.body);
+      const now = new Date().toISOString();
+
+      const updatedDoc = {
+        ...doc,
+        ...(body.title !== undefined ? { title: body.title.trim() } : {}),
+        ...(body.accessScope !== undefined ? { accessScope: body.accessScope } : {}),
+        ...(body.allowedRoles !== undefined ? { allowedRoles: body.allowedRoles } : {}),
+        updatedAt: now,
+      };
+      repo.upsertDocument(updatedDoc);
+
+      const existingMeta = repo.getDocumentMetadata(ctx.organizationId, doc.id);
+      if (existingMeta) {
+        repo.upsertDocumentMetadata({
+          ...existingMeta,
+          ...(body.author !== undefined ? { author: body.author.trim() } : {}),
+          ...(body.sourceSystem !== undefined ? { sourceSystem: body.sourceSystem.trim() } : {}),
+          ...(body.tags !== undefined ? { tags: body.tags } : {}),
+          ...(body.effectiveDate !== undefined ? { effectiveDate: body.effectiveDate } : {}),
+          updatedAt: now,
+        });
+      }
+
+      if (body.title !== undefined || body.tags !== undefined) {
+        const existingChunks = repo.listChunksByDocument(ctx.organizationId, doc.id);
+        if (existingChunks.length > 0) {
+          repo.replaceDocumentChunks(
+            ctx.organizationId,
+            doc.id,
+            existingChunks.map((c) => ({
+              ...c,
+              documentTitle: updatedDoc.title,
+              metadata: {
+                ...c.metadata,
+                ...(body.tags !== undefined ? { tags: body.tags } : {}),
+              },
+            })),
+          );
+        }
+      }
+
+      authz.logAudit(ctx, {
+        action:
+          body.accessScope !== undefined || body.allowedRoles !== undefined
+            ? 'DOCUMENT_ACL_AND_METADATA_UPDATED'
+            : 'DOCUMENT_METADATA_UPDATED',
+        resourceType: 'Document',
+        resourceId: doc.id,
+        outcome: 'SUCCESS',
+        metadata: {
+          accessScope: updatedDoc.accessScope,
+          allowedRolesCount: updatedDoc.allowedRoles.length,
+        },
+      });
+
+      const { rawContent: _raw, ...safeDoc } = updatedDoc;
+      sendSuccess(req, res, {
+        document: safeDoc,
+        metadata: repo.getDocumentMetadata(ctx.organizationId, doc.id) ?? null,
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
   api.get('/documents/:id', authenticate, (req, res) => {
